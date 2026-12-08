@@ -4,6 +4,8 @@ import os from "node:os"
 import path from "node:path"
 import { mock } from "node:test"
 
+const GROUP_WINDOW = 60 * 60 * 1000
+const GROUP_SEQUENCE_CEILING = 50
 const logs = []
 global.Bot = {
   String: value => String(value),
@@ -182,7 +184,7 @@ try {
   for (const { code, credential } of fallbackCases) {
     for (const method of ["sendGroupMsg", "sendFriendMsg"]) {
       for (const quoted of [false, true]) {
-        const passiveAttempts = code === 40054005 ? 5 : 1
+        const passiveAttempts = code === 40054005 ? (method === "sendGroupMsg" ? GROUP_SEQUENCE_CEILING : 5) : 1
         const { calls, service } = createTransport([
           ...Array(passiveAttempts).fill(openApiError(code)),
           { id: "fallback-active" },
@@ -193,7 +195,8 @@ try {
         const result = await createAdapter(quoted, credential)[method](data, markdownImage)
         assert.equal(Date.now(), now)
         assert.equal(calls.length, passiveAttempts + 1)
-        if (code === 40054005) assert.deepEqual(calls.slice(0, 5).map(call => call.body.msg_seq), [1, 2, 3, 4, 5])
+        if (code === 40054005) assert.deepEqual(calls.slice(0, passiveAttempts).map(call => call.body.msg_seq),
+          Array.from({ length: passiveAttempts }, (_, index) => index + 1))
         assert.equal(calls[0].body[credential === "id" ? "msg_id" : "event_id"], data.message_id)
         assert.equal(calls[0].signal.aborted, false)
         const activeCall = calls.at(-1)
@@ -225,19 +228,19 @@ try {
 
   // Exhausted sequence retries report the last passive trace and stop after one active failure.
   {
-    const failures = Array.from({ length: 5 }, (_, index) =>
+    const failures = Array.from({ length: GROUP_SEQUENCE_CEILING }, (_, index) =>
       Object.assign(openApiError(40054005), { trace_id: `sequence-trace-${index + 1}` }))
     const activeError = Object.assign(openApiError(40054005), { trace_id: "active-dedup-trace" })
     const { calls, service } = createTransport([...failures, activeError])
     logs.length = 0
     const result = await createAdapter().sendGroupMsg(createData(service), markdownImage)
-    assert.equal(calls.length, 6)
-    assert.equal("msg_id" in calls[5].body, false)
+    assert.equal(calls.length, GROUP_SEQUENCE_CEILING + 1)
+    assert.equal("msg_id" in calls.at(-1).body, false)
     assert.equal(result.error[0], activeError)
     const errors = logs.filter(log => log.level === "error")
     assert.equal(errors.length, 1)
     assert.equal(errors[0].message[1].reply_failure.err_code, 40054005)
-    assert.equal(errors[0].message[1].reply_failure.trace_id, "sequence-trace-5")
+    assert.equal(errors[0].message[1].reply_failure.trace_id, `sequence-trace-${GROUP_SEQUENCE_CEILING}`)
     assert.equal(errors[0].message[1].active_failure.trace_id, "active-dedup-trace")
   }
 
@@ -276,14 +279,14 @@ try {
     assert.equal(result.error[0], error)
   }
 
-  // A waiting passive request is canceled exactly at the original five-minute deadline.
+  // A waiting passive request is canceled exactly at the original 60-minute group msg_id deadline.
   for (const quoted of [false, true]) {
     const { calls, service } = createTransport([waitForAbort, { id: "active-success" }])
     const adapter = createAdapter(quoted)
     const data = createData(service)
     const sending = adapter.sendGroupMsg(data, markdownImage)
     await flush()
-    mock.timers.tick(299999)
+    mock.timers.tick(GROUP_WINDOW - 1)
     await flush()
     assert.equal(calls.length, 1)
     assert.equal(calls[0].signal.aborted, false)
@@ -308,7 +311,7 @@ try {
     const { calls, service } = createTransport([waitForAbort, error])
     const sending = createAdapter().sendGroupMsg(createData(service), markdownImage)
     await flush()
-    mock.timers.tick(300000)
+    mock.timers.tick(GROUP_WINDOW)
     await flush()
     const result = await sending
     assert.equal(calls.length, 2)
@@ -324,7 +327,7 @@ try {
   ]) {
     const { calls, service } = createTransport([waitForAbort, { id: "delayed-active" }])
     const data = createData(service)
-    data.raw.timestamp = format(Date.now() - 290000)
+    data.raw.timestamp = format(Date.now() - (GROUP_WINDOW - 10000))
     const sending = createAdapter().sendGroupMsg(data, markdownImage)
     await flush()
     mock.timers.tick(9999)
@@ -341,11 +344,35 @@ try {
     const error = openApiError(40034105)
     const { calls, service } = createTransport([error])
     const data = createData(service)
-    data.raw.timestamp -= 301
+    data.raw.timestamp -= GROUP_WINDOW / 1000
     const result = await createAdapter().sendGroupMsg(data, markdownImage)
     assert.equal(calls.length, 1)
     assert.equal("msg_id" in calls[0].body, false)
     assert.equal(result.error[0], error)
+  }
+
+  // A group reply after six minutes remains passive and uses the next SDK sequence.
+  {
+    const { calls, service } = createTransport([{ id: "early" }, { id: "delayed" }])
+    const data = createData(service)
+    const adapter = createAdapter()
+    await adapter.sendGroupMsg(data, markdownImage)
+    mock.timers.tick(6 * 60 * 1000)
+    assert.deepEqual((await adapter.sendGroupMsg(data, markdownImage)).message_id, ["delayed"])
+    assert.deepEqual(calls.map(call => call.body.msg_seq), [1, 2])
+    assert.ok(calls.every(call => call.body.msg_id === data.message_id))
+  }
+
+  // Event-only group replies still expire after five minutes.
+  {
+    const { calls, service } = createTransport([{ id: "event-active" }])
+    const data = createData(service)
+    data.raw.timestamp -= 300
+    const result = await createAdapter(false, "event_id").sendGroupMsg(data, markdownImage)
+    assert.deepEqual(result.message_id, ["event-active"])
+    assert.equal(calls.length, 1)
+    assert.equal("event_id" in calls[0].body, false)
+    assert.equal(calls[0].signal, undefined)
   }
 
   // The existing five-reply limit is retained.

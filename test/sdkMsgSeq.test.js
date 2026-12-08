@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import { mock } from "node:test"
+
+const GROUP_SEQUENCE_CEILING = 50
 import { segment } from "qq-official-bot"
 import { MessageService } from "../lib/modules/qq-official-bot/lib/services/message.js"
 
@@ -69,14 +72,15 @@ for (const method of ["sendGroupMessage", "sendPrivateMessage"]) {
 }
 
 for (const quoted of [false, true]) {
-  const failures = Array.from({ length: 5 }, (_, index) =>
+  const failures = Array.from({ length: GROUP_SEQUENCE_CEILING }, (_, index) =>
     Object.assign(openApiError(40054005, `msg_seq ${index + 1} duplicated`), { trace_id: `trace-${index + 1}` }))
   const duplicated = createService([...failures])
   await assert.rejects(duplicated.service.sendGroupMessage("group", [
     segment.reply("duplicate-all", quoted, quoted ? "quoted-index" : undefined),
     "all duplicated",
-  ]), error => error === failures[4])
-  assert.deepEqual(duplicated.payloads.map(payload => payload.msg_seq), [1, 2, 3, 4, 5])
+  ]), error => error === failures.at(-1))
+  assert.deepEqual(duplicated.payloads.map(payload => payload.msg_seq),
+    Array.from({ length: GROUP_SEQUENCE_CEILING }, (_, index) => index + 1))
   for (const payload of duplicated.payloads) {
     assert.equal(payload.msg_id, "duplicate-all")
     if (quoted) assert.deepEqual(payload.message_reference, { message_id: "quoted-index" })
@@ -130,7 +134,8 @@ for (const quoted of [false, true]) {
     service.sendGroupMessage("group", "first", { id: "concurrent" }),
     service.sendGroupMessage("group", "second", { id: "concurrent" }),
   ])
-  assert.deepEqual(requests.map(payload => payload.msg_seq), [1, 2, 3, 4, 5])
+  assert.deepEqual(requests.map(payload => payload.msg_seq),
+    Array.from({ length: GROUP_SEQUENCE_CEILING }, (_, index) => index + 1))
   assert.ok(results.every(result => result.status === "rejected" && result.reason.err_code === 40054005))
 }
 
@@ -153,13 +158,13 @@ for (const quoted of [false, true]) {
   assert.ok(messages.every(request => request.payload.media.file_info === "uploaded-once"))
 }
 
-// Replies already at sequence 4 only try 4 and 5, without restarting from 1.
+// Private replies already at sequence 4 only try 4 and 5, without restarting from 1.
 {
   const failures = [openApiError(40054005, "4 occupied"), openApiError(40054005, "5 occupied")]
   const retry = createService([{ id: "1" }, { id: "2" }, { id: "3" }, ...failures])
   for (let index = 0; index < 3; index++)
-    await retry.service.sendGroupMessage("group", "previous reply", { id: "already-used" })
-  await assert.rejects(retry.service.sendGroupMessage("group", "reply", { id: "already-used" }), error => error === failures[1])
+    await retry.service.sendPrivateMessage("user", "previous reply", { id: "already-used" })
+  await assert.rejects(retry.service.sendPrivateMessage("user", "reply", { id: "already-used" }), error => error === failures[1])
   assert.deepEqual(retry.payloads.map(payload => payload.msg_seq), [1, 2, 3, 4, 5])
 }
 
@@ -217,5 +222,36 @@ assert.deepEqual(
   activeReference.payloads[0].message_reference,
   { message_id: "active-reference-index" },
 )
+
+// Keep sequence state for group msg_id replies until the 60-minute cache boundary.
+{
+  const { service, payloads } = createService([])
+  const source = { id: "same-message-id" }
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1791720000000 })
+  try {
+    for (let index = 0; index < 5; index++)
+      await service.sendGroupMessage("group", "early reply", source)
+    await service.sendPrivateMessage("user", "initial private reply", source)
+    mock.timers.tick(6 * 60 * 1000)
+    await service.sendGroupMessage("group", "sixth group reply", source)
+    await service.sendPrivateMessage("user", "private cache expired", source)
+    mock.timers.tick(54 * 60 * 1000 - 1)
+    await service.sendGroupMessage("group", "last millisecond", source)
+    mock.timers.tick(1)
+    await service.sendGroupMessage("group", "expired cache", source)
+    assert.deepEqual(payloads.map(payload => payload.msg_seq), [1, 2, 3, 4, 5, 1, 6, 1, 7, 1])
+  } finally {
+    mock.timers.reset()
+  }
+}
+
+// After an SDK restart, occupied sequences 1–5 don't block a valid sixth group reply.
+{
+  const duplicates = Array.from({ length: 5 }, () => openApiError(40054005, "already occupied"))
+  const restarted = createService([...duplicates, { id: "recovered-sixth" }])
+  const result = await restarted.service.sendGroupMessage("group", "after restart", { id: "previous-replies" })
+  assert.equal(result.id, "recovered-sixth")
+  assert.deepEqual(restarted.payloads.map(payload => payload.msg_seq), [1, 2, 3, 4, 5, 6])
+}
 
 console.log("sdk msg_seq tests passed")
