@@ -1896,6 +1896,33 @@ export namespace Group {
         recv_msg_setting: 'all' | 'only_mention' | 'mention_and_context';
         member_role: 'member' | 'owner' | 'admin';
     }
+    /** 群公告或入群须知 */
+    interface Announcement {
+        type: 'announcement' | 'instruction';
+        content: string;
+        /** 发布时间（RFC3339 格式） */
+        publish_time: string;
+        /** 入群须知恒为 false */
+        pinned: boolean;
+        publisher_openid: string;
+        publisher_name: string;
+        /** 已读人数，入群须知恒为 0 */
+        read_count: number;
+        /** 图片 URL 列表 */
+        images: string[];
+    }
+    interface AnnouncementListOptions {
+        /** 首页可省略或传空字符串，翻页时传入上一页的 next_cursor */
+        cursor?: string;
+        /** 单页数量，平台默认 10，最大 50 */
+        limit?: number;
+    }
+    interface AnnouncementList {
+        /** 公告按时间倒序排列，入群须知仅在首页首位出现 */
+        announces: Announcement[];
+        /** 空字符串表示末页 */
+        next_cursor: string;
+    }
     /** 批量移除群成员响应 */
     interface BatchRemoveMembersResult {
         remove_members_result: string;
@@ -2852,6 +2879,8 @@ export class GroupService {
      * 获取机器人群内状态
      */
     getBotState(groupOpenid: string): Promise<Group.BotState>;
+    /** 查询一页群公告与入群须知，仅白名单机器人可用 */
+    getAnnouncements(groupOpenid: string, options?: Group.AnnouncementListOptions): Promise<Group.AnnouncementList>;
     /**
      * 查询群禁言状态
      */
@@ -3095,6 +3124,8 @@ export class Bot<T extends ReceiverMode = ReceiverMode, M extends ApplicationPla
      * @param group_id 群 OpenID
      */
     getGroupBotState(group_id: string): Promise<Group.BotState>;
+    /** 查询一页群公告与入群须知，仅白名单机器人可用 */
+    getGroupAnnouncements(group_id: string, options?: Group.AnnouncementListOptions): Promise<Group.AnnouncementList>;
     /**
      * 查询群禁言状态
      * @param group_id 群 OpenID
