@@ -44,7 +44,8 @@ export enum Intends {
     GUILD_MESSAGES = 512,// 私域频道消息事件
     GUILD_MESSAGE_REACTIONS = 1024,// 频道消息表态事件
     DIRECT_MESSAGE = 4096,// 频道私信事件
-    GROUP_MEMBER = 16777216,// 群成员变更事件
+    GROUP_MEMBER_EVENT = 16777216,// 群成员变更和入群申请
+    GROUP_MEMBER = 16777216,// 保留旧名称及数值反向映射
     GROUP_AND_C2C_EVENT = 33554432,// 私聊与群聊消息事件
     INTERACTION = 67108864,// 互动事件
     MESSAGE_AUDIT = 134217728,// 消息审核事件
@@ -52,7 +53,7 @@ export enum Intends {
     AUDIO_ACTION = 536870912,// 音频操作事件
     PUBLIC_GUILD_MESSAGES = 1073741824
 }
-export type Intent = 'GUILDS' | 'GUILD_MEMBERS' | 'GUILD_MESSAGES' | 'GUILD_MESSAGE_REACTIONS' | 'DIRECT_MESSAGE' | 'GROUP_MEMBER' | 'GROUP_AND_C2C_EVENT' | 'INTERACTION' | 'MESSAGE_AUDIT' | 'FORUMS_EVENT' | 'AUDIO_ACTION' | 'PUBLIC_GUILD_MESSAGES';
+export type Intent = 'GUILDS' | 'GUILD_MEMBERS' | 'GUILD_MESSAGES' | 'GUILD_MESSAGE_REACTIONS' | 'DIRECT_MESSAGE' | 'GROUP_MEMBER_EVENT' | 'GROUP_MEMBER' | 'GROUP_AND_C2C_EVENT' | 'INTERACTION' | 'MESSAGE_AUDIT' | 'FORUMS_EVENT' | 'AUDIO_ACTION' | 'PUBLIC_GUILD_MESSAGES';
 export enum ChannelType {
     Content = 0,// 文本频道
     Record = 2,// 语音频道
@@ -1373,6 +1374,20 @@ export interface ReferenceMessageData {
     raw?: string;
     truncated?: boolean;
 }
+/** 群聊和单聊图文卡片（msg_type=8）。 */
+export interface MessageCard {
+    type: 'tuwen';
+    content: {
+        /** 标题，1–50 字符。 */
+        title: string;
+        /** 描述，1–200 字符。 */
+        description: string;
+        /** HTTPS 跳转链接，最长 1024 字符。 */
+        url: string;
+        /** HTTPS 图片链接，最长 1024 字符。 */
+        pic_url: string;
+    };
+}
 export interface MessageElemMap {
     text: {
         text: string;
@@ -1451,6 +1466,7 @@ export interface MessageElemMap {
         channel_id: string;
     };
     button: Dict;
+    card: MessageCard;
     ark: {
         template_id: number;
         kv: Dict<string, 'key' | 'value'>[];
@@ -1471,6 +1487,7 @@ export type TextElem = MessageElem<"text">;
 export type AtElem = MessageElem<"at">;
 export type FaceElem = MessageElem<"face">;
 export type ArkElem = MessageElem<'ark'>;
+export type CardElem = MessageElem<'card'>;
 export type EmbedElem = MessageElem<'embed'>;
 export type ImageElem = MessageElem<"image">;
 export type VideoElem = MessageElem<"video">;
@@ -1486,7 +1503,204 @@ type RepeatableCombineElem = string | TextElem | FaceElem | LinkElem | AtElem | 
 type SingleWithRepeatEnd<T extends MessageElem> = [T, ...RepeatableCombineElem[]];
 type SingleWithRepeat<T extends MessageElem> = [...RepeatableCombineElem[], T] | SingleWithRepeatEnd<T>;
 type WithReply<T extends MessageElem> = T | [T] | SingleWithRepeat<T> | [ReplyElem, ...SingleWithRepeat<T>] | [ReplyElem, ...RepeatableCombineElem[]];
-export type Sendable = RepeatableCombineElem | (RepeatableCombineElem)[] | WithReply<ImageElem | KeyboardElem | MDElem | ArkElem | EmbedElem | VideoElem | AudioElem | FileElem>;
+export type Sendable = RepeatableCombineElem | (RepeatableCombineElem)[] | WithReply<ImageElem | KeyboardElem | MDElem | ArkElem | CardElem | EmbedElem | VideoElem | AudioElem | FileElem>;
+export class Contactable {
+    bot: Bot;
+    guild_id?: string;
+    channel_id?: string;
+    group_id?: string;
+    user_id?: string;
+    constructor(bot: Bot);
+}
+export namespace Friend {
+    interface Info {
+        id: string;
+        user: User.Info;
+        name: string;
+    }
+}
+export namespace Group {
+    interface Info {
+        id: string;
+        name: string;
+    }
+    /** QQ OpenAPI 群基本信息响应 */
+    interface ApiInfo {
+        group_openid: string;
+        /** 绑定第三方应用时可用的跨应用群标识 */
+        union_group_openid?: string;
+        group_name: string;
+        group_finger_memo: string;
+        group_class_text: string;
+        group_tags: string[];
+        group_member_num: number;
+    }
+    /** QQ OpenAPI 机器人群内状态响应 */
+    interface BotState {
+        member_openid: string;
+        /** 入群时间（RFC3339 格式） */
+        joined_at: string;
+        allow_proactive_msg: boolean;
+        recv_msg_setting: 'all' | 'only_mention' | 'mention_and_context';
+        member_role: 'member' | 'owner' | 'admin';
+    }
+    /** 群公告或入群须知 */
+    interface Announcement {
+        type: 'announcement' | 'instruction';
+        content: string;
+        /** 发布时间（RFC3339 格式） */
+        publish_time: string;
+        /** 入群须知恒为 false */
+        pinned: boolean;
+        publisher_openid: string;
+        publisher_name: string;
+        /** 已读人数，入群须知恒为 0 */
+        read_count: number;
+        /** 图片 URL 列表 */
+        images: string[];
+    }
+    interface AnnouncementListOptions {
+        /** 首页可省略或传空字符串，翻页时传入上一页的 next_cursor */
+        cursor?: string;
+        /** 单页数量，平台默认 10，最大 50 */
+        limit?: number;
+    }
+    interface AnnouncementList {
+        /** 公告按时间倒序排列，入群须知仅在首页首位出现 */
+        announces: Announcement[];
+        /** 空字符串表示末页 */
+        next_cursor: string;
+    }
+    /** 入群申请列表和申请事件共用的原始字段 */
+    interface JoinRequest {
+        join_request_id: string;
+        risk_tips?: string;
+        union_openid?: string;
+        member_openid: string;
+        username: string;
+        /** 申请时间（RFC3339 格式） */
+        apply_at: string;
+        apply_source: 'self_apply' | 'invited';
+        invited_by?: string;
+        bot?: boolean;
+        verify_info?: {
+            method: 'verify_message' | 'admin_review_qa';
+            verify_message?: string;
+            review_qa_list?: {
+                question: string;
+                answer: string;
+            }[];
+        };
+    }
+    interface JoinRequestListOptions {
+        /** 首次请求可省略，后续传入上一页的 next_cursor */
+        cursor?: string;
+        /** 单页数量，平台默认 20，最大 50 */
+        limit?: number;
+    }
+    interface JoinRequestList {
+        list: JoinRequest[];
+        /** 空字符串表示末页 */
+        next_cursor: string;
+    }
+    /** 审批时建议回传列表或事件中的 join_request_id */
+    type ApproveJoinRequestOptions = {
+        op: 'approve';
+        join_request_id?: string;
+        reject_reason?: never;
+        add_to_member_blacklist?: never;
+    } | {
+        op: 'decline';
+        join_request_id?: string;
+        reject_reason?: string;
+        add_to_member_blacklist?: boolean;
+    };
+    /** 批量移除群成员响应 */
+    interface BatchRemoveMembersResult {
+        remove_members_result: string;
+    }
+    /** 群成员禁言操作类型 */
+    type MemberMuteOperation = 'add' | 'update' | 'del';
+    /** 设置群成员禁言请求项 */
+    interface SetMemberMuteState {
+        op: MemberMuteOperation;
+        member_openid: string;
+        /** 禁言到期时间（RFC3339 格式）；解除禁言时可传空字符串 */
+        mute_expire_at?: string;
+    }
+    /** 当前处于禁言状态的群成员 */
+    interface MemberMuteState {
+        member_openid: string;
+        mute_expire_at: string;
+        username: string;
+        union_openid: string;
+    }
+    interface MuteScheduleRule {
+        task_id: string;
+        start_at: string;
+        end_at: string;
+        enabled: boolean;
+    }
+    interface MuteRecurringRule {
+        task_id: string;
+        weekdays: number[];
+        start_time: string;
+        end_time: string;
+        enabled: boolean;
+    }
+    interface GlobalMuteRule {
+        mode: 'none' | 'always' | 'schedule';
+        schedule_rules: MuteScheduleRule[];
+        recurring_rules: MuteRecurringRule[];
+    }
+    /** 查询群禁言状态响应 */
+    interface RestrictChatSetting {
+        global_rule: GlobalMuteRule;
+        members: MemberMuteState[];
+    }
+}
+export namespace GroupMember {
+    interface Info {
+        user: User.Info;
+        group_id: string;
+    }
+}
+/**
+ * 数据实体类入口文件
+ */
+/**
+ * 群服务类 - 负责群基本信息及成员管理相关 API
+ */
+export class GroupService {
+    private request;
+    constructor(request: AxiosInstance);
+    /**
+     * 批量移除群成员，单次操作 1 至 20 个成员，不自动拆批或重试
+     */
+    batchRemoveMembers(groupOpenid: string, memberOpenids: string[]): Promise<Group.BatchRemoveMembersResult>;
+    /**
+     * 获取群基本信息
+     */
+    getInfo(groupOpenid: string): Promise<Group.ApiInfo>;
+    /**
+     * 获取机器人群内状态
+     */
+    getBotState(groupOpenid: string): Promise<Group.BotState>;
+    /** 查询一页群公告与入群须知，仅白名单机器人可用 */
+    getAnnouncements(groupOpenid: string, options?: Group.AnnouncementListOptions): Promise<Group.AnnouncementList>;
+    /** 拉取一页入群申请，机器人需为群管理员 */
+    getJoinRequests(groupOpenid: string, options?: Group.JoinRequestListOptions): Promise<Group.JoinRequestList>;
+    /** 通过或拒绝入群申请，机器人需为群管理员 */
+    approveJoinRequest(groupOpenid: string, memberOpenid: string, options: Group.ApproveJoinRequestOptions): Promise<void>;
+    /**
+     * 查询群禁言状态
+     */
+    getRestrictChatSetting(groupOpenid: string): Promise<Group.RestrictChatSetting>;
+    /**
+     * 设置群成员禁言，单次最多操作 20 个成员，禁言时长最多 30 天
+     */
+    setMemberMuteState(groupOpenid: string, members: Group.SetMemberMuteState[]): Promise<boolean>;
+}
 /** Markdown 图片素材管理，与普通富媒体消息上传相互独立。 */
 export class MaterialService {
     private readonly request;
@@ -1522,7 +1736,7 @@ export class UserService {
  * 消息段工厂函数集合
  * 提供便捷的消息段创建方法
  */
-import type { MessageElem, MessageElemMap, TextElem, AtElem, FaceElem, ImageElem, VideoElem, AudioElem, FileElem, MDElem, ArkElem, EmbedElem, ButtonElem, LinkElem, ReplyElem, KeyboardElem, Quotable } from "elements";
+import type { MessageElem, MessageElemMap, TextElem, AtElem, FaceElem, ImageElem, VideoElem, AudioElem, FileElem, MDElem, ArkElem, CardElem, MessageCard, EmbedElem, ButtonElem, LinkElem, ReplyElem, KeyboardElem, Quotable } from "elements";
 import type { Dict } from "types";
 /**
  * 消息段工厂函数
@@ -1589,6 +1803,8 @@ export const segment: {
         key: string;
         values: string;
     }[]): MDElem;
+    /** 创建群聊和单聊图文卡片，链接必须为 HTTPS。 */
+    card(content: MessageCard["content"]): CardElem;
     /**
      * 创建ARK消息段
      * @param templateId 模板ID
@@ -1655,6 +1871,7 @@ export interface MessagePayload {
     keyboard?: any;
     bot_appid?: string;
     ark?: any;
+    card?: MessageCard;
     embed?: any;
 }
 export interface FilePayload {
@@ -1680,6 +1897,7 @@ export class MessageBuilder {
     private isGuild?;
     private source?;
     private quote;
+    private isGroup;
     private messagePayload;
     private filePayload;
     private buttons;
@@ -1690,7 +1908,7 @@ export class MessageBuilder {
         id?: string;
         event_id?: string;
         msg_idx?: string;
-    }, quote?: boolean);
+    }, quote?: boolean, isGroup?: boolean);
     /**
      * 构建消息
      */
@@ -1747,6 +1965,8 @@ export class MessageBuilder {
      * 处理ARK元素
      */
     private handleArk;
+    /** 图文卡片使用群聊和单聊的 card 字段。 */
+    private handleCard;
     /**
      * 处理按钮组
      */
@@ -1857,124 +2077,6 @@ import type { Dict } from "types";
 export function parseReferenceMessage(payload: Dict): ReferenceMessageData | undefined;
 /**
  * 消息系统入口文件
- */
-export class Contactable {
-    bot: Bot;
-    guild_id?: string;
-    channel_id?: string;
-    group_id?: string;
-    user_id?: string;
-    constructor(bot: Bot);
-}
-export namespace Friend {
-    interface Info {
-        id: string;
-        user: User.Info;
-        name: string;
-    }
-}
-export namespace Group {
-    interface Info {
-        id: string;
-        name: string;
-    }
-    /** QQ OpenAPI 群基本信息响应 */
-    interface ApiInfo {
-        group_openid: string;
-        group_name: string;
-        group_finger_memo: string;
-        group_class_text: string;
-        group_tags: string[];
-        group_member_num: number;
-    }
-    /** QQ OpenAPI 机器人群内状态响应 */
-    interface BotState {
-        member_openid: string;
-        /** 入群时间（RFC3339 格式） */
-        joined_at: string;
-        allow_proactive_msg: boolean;
-        recv_msg_setting: 'all' | 'only_mention' | 'mention_and_context';
-        member_role: 'member' | 'owner' | 'admin';
-    }
-    /** 群公告或入群须知 */
-    interface Announcement {
-        type: 'announcement' | 'instruction';
-        content: string;
-        /** 发布时间（RFC3339 格式） */
-        publish_time: string;
-        /** 入群须知恒为 false */
-        pinned: boolean;
-        publisher_openid: string;
-        publisher_name: string;
-        /** 已读人数，入群须知恒为 0 */
-        read_count: number;
-        /** 图片 URL 列表 */
-        images: string[];
-    }
-    interface AnnouncementListOptions {
-        /** 首页可省略或传空字符串，翻页时传入上一页的 next_cursor */
-        cursor?: string;
-        /** 单页数量，平台默认 10，最大 50 */
-        limit?: number;
-    }
-    interface AnnouncementList {
-        /** 公告按时间倒序排列，入群须知仅在首页首位出现 */
-        announces: Announcement[];
-        /** 空字符串表示末页 */
-        next_cursor: string;
-    }
-    /** 批量移除群成员响应 */
-    interface BatchRemoveMembersResult {
-        remove_members_result: string;
-    }
-    /** 群成员禁言操作类型 */
-    type MemberMuteOperation = 'add' | 'update' | 'del';
-    /** 设置群成员禁言请求项 */
-    interface SetMemberMuteState {
-        op: MemberMuteOperation;
-        member_openid: string;
-        /** 禁言到期时间（RFC3339 格式）；解除禁言时可传空字符串 */
-        mute_expire_at?: string;
-    }
-    /** 当前处于禁言状态的群成员 */
-    interface MemberMuteState {
-        member_openid: string;
-        mute_expire_at: string;
-        username: string;
-        union_openid: string;
-    }
-    interface MuteScheduleRule {
-        task_id: string;
-        start_at: string;
-        end_at: string;
-        enabled: boolean;
-    }
-    interface MuteRecurringRule {
-        task_id: string;
-        weekdays: number[];
-        start_time: string;
-        end_time: string;
-        enabled: boolean;
-    }
-    interface GlobalMuteRule {
-        mode: 'none' | 'always' | 'schedule';
-        schedule_rules: MuteScheduleRule[];
-        recurring_rules: MuteRecurringRule[];
-    }
-    /** 查询群禁言状态响应 */
-    interface RestrictChatSetting {
-        global_rule: GlobalMuteRule;
-        members: MemberMuteState[];
-    }
-}
-export namespace GroupMember {
-    interface Info {
-        user: User.Info;
-        group_id: string;
-    }
-}
-/**
- * 数据实体类入口文件
  */
 import type { MessageElem, ReferenceMessageData, Sendable } from "elements";
 import type { Dict } from "types";
@@ -2212,6 +2314,7 @@ export namespace GroupReceiveNoticeEvent {
 }
 export class GroupChangeNoticeEvent extends NoticeEvent {
     group_id: string;
+    union_group_openid?: string;
     operator_id: string;
     time: number;
     get actionText(): "新增" | "减少";
@@ -2222,7 +2325,10 @@ export namespace GroupChangeNoticeEvent {
 }
 export class GroupMemberChangeNoticeEvent extends NoticeEvent {
     group_id: string;
+    union_group_openid?: string;
     user_id: string;
+    /** 退出成员的用户 OpenID，可能为空，与群内成员 OpenID 分开保留。 */
+    user_openid?: string;
     operator_id?: string;
     time: number;
     notice_type: 'group';
@@ -2231,6 +2337,34 @@ export class GroupMemberChangeNoticeEvent extends NoticeEvent {
     constructor(bot: Bot, sub_type: 'member.increase' | 'member.decrease', payload: Dict);
 }
 export namespace GroupMemberChangeNoticeEvent {
+    const parse: EventParser;
+}
+/** 用户申请入群，只有群管理员机器人可收到此通知。 */
+export class GroupJoinRequestNoticeEvent extends NoticeEvent {
+    notice_type: 'group';
+    sub_type: 'join_request';
+    group_openid: string;
+    group_id: string;
+    member_openid: string;
+    user_id: string;
+    /** 审批时回传的申请 ID，与网关 event_id 不同。请直接读取此不可枚举字段。 */
+    readonly join_request_id: string;
+    risk_tips?: string;
+    union_openid?: string;
+    username: string;
+    apply_at: string;
+    apply_source: Group.JoinRequest['apply_source'];
+    invited_by?: string;
+    /** 申请人是否为机器人。bot 属性保留给 SDK 实例。 */
+    is_bot?: boolean;
+    /** 验证消息或入群问答。请直接读取此不可枚举字段。 */
+    readonly verify_info?: Group.JoinRequest['verify_info'];
+    auto_approved?: {
+        strategy_id: string;
+    };
+    constructor(bot: Bot, payload: Dict);
+}
+export namespace GroupJoinRequestNoticeEvent {
     const parse: EventParser;
 }
 export class GuildChangeNoticeEvent extends NoticeEvent {
@@ -2354,6 +2488,7 @@ export enum QQEvent {
     GROUP_DEL_ROBOT = "notice.group.decrease",
     GROUP_MEMBER_ADD = "notice.group.member.increase",
     GROUP_MEMBER_REMOVE = "notice.group.member.decrease",
+    GROUP_JOIN_REQUEST = "notice.group.join_request",
     GROUP_MSG_REJECT = "notice.group.receive_close",
     GROUP_MSG_RECEIVE = "notice.group.receive_open",
     FRIEND_ADD = "notice.friend.increase",
@@ -2403,7 +2538,8 @@ export interface EventMap {
     'notice.friend.receive_open'(e: FriendReceiveNoticeEvent): void;
     'notice.reaction.add'(e: MessageReactionNoticeEvent): void;
     'notice.reaction.remove'(e: MessageReactionNoticeEvent): void;
-    'notice.group'(e: ActionNoticeEvent | GroupChangeNoticeEvent | GroupMemberChangeNoticeEvent | GroupReceiveNoticeEvent): void;
+    'notice.group'(e: ActionNoticeEvent | GroupChangeNoticeEvent | GroupMemberChangeNoticeEvent | GroupReceiveNoticeEvent | GroupJoinRequestNoticeEvent): void;
+    'notice.group.join_request'(e: GroupJoinRequestNoticeEvent): void;
     'notice.group.increase'(e: GroupChangeNoticeEvent): void;
     'notice.group.decrease'(e: GroupChangeNoticeEvent): void;
     'notice.group.member'(e: GroupMemberChangeNoticeEvent): void;
@@ -2862,35 +2998,6 @@ export class BotService {
     replyAction(actionId: string, code?: ActionNoticeEvent.ReplyCode): Promise<boolean>;
 }
 /**
- * 群服务类 - 负责群基本信息及成员管理相关 API
- */
-export class GroupService {
-    private request;
-    constructor(request: AxiosInstance);
-    /**
-     * 批量移除群成员，单次操作 1 至 20 个成员，不自动拆批或重试
-     */
-    batchRemoveMembers(groupOpenid: string, memberOpenids: string[]): Promise<Group.BatchRemoveMembersResult>;
-    /**
-     * 获取群基本信息
-     */
-    getInfo(groupOpenid: string): Promise<Group.ApiInfo>;
-    /**
-     * 获取机器人群内状态
-     */
-    getBotState(groupOpenid: string): Promise<Group.BotState>;
-    /** 查询一页群公告与入群须知，仅白名单机器人可用 */
-    getAnnouncements(groupOpenid: string, options?: Group.AnnouncementListOptions): Promise<Group.AnnouncementList>;
-    /**
-     * 查询群禁言状态
-     */
-    getRestrictChatSetting(groupOpenid: string): Promise<Group.RestrictChatSetting>;
-    /**
-     * 设置群成员禁言，单次最多操作 10 个成员
-     */
-    setMemberMuteState(groupOpenid: string, members: Group.SetMemberMuteState[]): Promise<boolean>;
-}
-/**
  * 服务模块导出
  * 集中导出所有API服务类
  */
@@ -3126,6 +3233,10 @@ export class Bot<T extends ReceiverMode = ReceiverMode, M extends ApplicationPla
     getGroupBotState(group_id: string): Promise<Group.BotState>;
     /** 查询一页群公告与入群须知，仅白名单机器人可用 */
     getGroupAnnouncements(group_id: string, options?: Group.AnnouncementListOptions): Promise<Group.AnnouncementList>;
+    /** 拉取一页入群申请，机器人需为群管理员 */
+    getGroupJoinRequests(group_id: string, options?: Group.JoinRequestListOptions): Promise<Group.JoinRequestList>;
+    /** 审批入群申请，建议回传列表或事件中的 join_request_id */
+    approveGroupJoinRequest(group_id: string, member_openid: string, options: Group.ApproveJoinRequestOptions): Promise<void>;
     /**
      * 查询群禁言状态
      * @param group_id 群 OpenID
@@ -3134,7 +3245,7 @@ export class Bot<T extends ReceiverMode = ReceiverMode, M extends ApplicationPla
     /**
      * 设置群成员禁言
      * @param group_id 群 OpenID
-     * @param members 群成员禁言操作列表，单次最多 10 个
+     * @param members 群成员禁言操作列表，单次最多 20 个，禁言时长最多 30 天
      */
     setGroupMemberMuteState(group_id: string, members: Group.SetMemberMuteState[]): Promise<boolean>;
     /**

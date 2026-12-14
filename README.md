@@ -296,6 +296,23 @@ await group.pickMember(user_id).kick()
 本次接口不支持拉黑，`kickMember(id, true)` / `member.kick(true)` 会在请求前明确报错。
 
 
+### 入群申请
+
+普通群内调用 `await e.bot.getSystemMsg()` 实时分页读取当前群的待处理申请。
+`e.group.getJoinRequests()` 和 `e.group.getSystemMsg()` 返回相同的数组。
+私聊、频道、没有群上下文的任务、其他账号或指定其他群时返回 `[]`，不请求接口。
+不会遍历群列表，也不会返回好友申请或邀请机器人入群的记录。查询失败会抛出错误。
+
+每项包含 `group_id`、`user_id`、`nickname`、`comment`、`tips`、`flag` 等字段。
+群和用户优先使用已绑定的号码，未绑定时保留 OpenID。
+新申请会触发 `request.group.add`，已自动通过的事件会跳过。
+
+插件确认操作者权限后，可调用 `await request.approve(true)` 同意或
+`await request.approve(false, reason, block)` 拒绝。成功返回 `true`，审批失败返回 `false`。
+也可以用 `await e.bot.setGroupAddRequest(flag, approve, reason, block)` 重新查询当前群并按申请 ID 处理。
+机器人需要群管理员权限。适配器不自动审批，已安装的插件可自行监听申请事件并执行操作。
+`comment` 可能包含验证消息或入群问答，请限制查看权限并检查插件的通知范围。
+
 ## 目录结构
 
 ```text

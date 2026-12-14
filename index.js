@@ -158,6 +158,7 @@ const adapter = new (class QQBotAdapter {
     const memberRole = i.member_role
     return {
       ...i,
+      id: i.group_id,
       is_owner: memberRole === "owner",
       is_admin: memberRole === "admin" || memberRole === "owner",
       sendMsg: msg => this.sendGroupMsg(i, msg),
@@ -170,6 +171,8 @@ const adapter = new (class QQBotAdapter {
       getInfo: (no_cache, add) => this.getGroupInfo(i, no_cache, add),
       pickMember: user_id => this.pickMember(id, group_id, user_id),
       getMemberMap: () => i.bot.gml.get(group_id),
+      getJoinRequests: () => i.bot.getSystemMsg(i.group_id),
+      getSystemMsg: () => i.bot.getSystemMsg(i.group_id),
       /** 按 Yunzai 群对象约定踢出成员；支持单人或最多 20 人，不支持拉黑。 */
       kickMember: async (user_id, block = false) => {
         if (block) throw new Error("QQBot 群成员移除接口不支持踢出并拉黑，请使用普通踢人")
