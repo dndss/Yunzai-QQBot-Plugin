@@ -420,6 +420,34 @@ Redis／内存消息缓存。
 默认只保留最近 7 个本地自然日的记录。每个会话在当天首次写入时会检查并删除所有
 过期的日期文件；可通过 `messageRetentionDays` 调整天数，设置为 `0` 可永久保留。
 
+### 图片元数据与历史地址
+
+收到的 QQNT 图片和合并转发中的图片保留 `file`、`url`、已有宽高与可选的
+`imageInfo`。插件可以调用两个接口。
+
+```js
+const image = e.message.find(part => part.type === "image")
+if (image?.url) {
+  const info = e.bot.getImageInfo(image.url)
+  const scope = e._raw_group_id
+    ? { groupOpenId: e._raw_group_id }
+    : { userOpenId: e._raw_user_id }
+  const candidate = await e.bot.resolveImageUrl(image.url, scope)
+}
+```
+
+- `getImageInfo(url)` 同步调用 SDK。识别成功时返回 `fileId`、图片业务编号
+  `mediaAppId`、`spec` 和可选的 `sha1`、`size`（字节）、`createdAt`（毫秒）、
+  `fileTtl`（秒），其余地址返回 `undefined`。`fileTtl` 仅为文件时间提示，不能用于判断凭证是否到期。
+- `await resolveImageUrl(url, scope)` 要求当前机器人的原始群 OpenID 或私聊用户 OpenID，
+  只传其中一个。优先查找同文件的较新完整地址，其次匹配同一业务、规格、SHA-1 和字节数。
+  缺少范围或没有候选时返回原地址。地址含访问凭证，请勿把它打印到日志。
+
+`getMsg()`、`getReply()` 和 `getChatHistory()` 读取历史图片时也会查找候选，
+更新运行时消息段，保留原始快照和 JSONL。转发和引用中的图片可以查询，只有当前
+会话中未撤回的普通接收附件可提供候选。只在首次需要时读取本地会话记录，按需重建
+内存索引。整个过程不会下载图片、拼接其他文件的 `rkey` 或验证远程可用性。
+
 ## SDK 生命周期与错误处理
 
 `Bot[id].login()` 和 `Bot[id].logout()` 返回 SDK 启动、停止的 Promise，调用方应使用

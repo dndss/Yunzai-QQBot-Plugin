@@ -16,6 +16,7 @@ let saveMapping = async () => true
 
 class MockSdk extends EventEmitter {
   receiver = new EventEmitter()
+  imageService = { parseUrl: url => ({ fileId: url }) }
   start () { return startBot() }
   stop () {
     stopCalls++
@@ -44,7 +45,10 @@ mock.module(new URL("../lib/messageBuilder.js", import.meta.url).href, {
   exports: { makeMessage: (...args) => handleMessage(...args) },
 })
 mock.module(new URL("../lib/messageStore.js", import.meta.url).href, {
-  exports: { getRecordByMsgId: async () => undefined },
+  exports: {
+    getRecordByMsgId: async () => undefined,
+    resolveImageUrl: async (_bot, url) => url,
+  },
 })
 mock.module(new URL("../lib/streamMessage.js", import.meta.url).href, {
   exports: { makeStreamReplyPayload: value => value },
@@ -79,6 +83,12 @@ await test("connects and keeps message audit events outside the message handlers
   assert.equal(sdk.listenerCount("notice"), 1)
   assert.equal(sdk.listenerCount("message.audit.pass"), 0)
   assert.equal(sdk.listenerCount("message.audit.reject"), 0)
+})
+
+await test("image helpers use SDK metadata and the current bot's history", async () => {
+  const bot = Bot["test-bot"]
+  assert.deepEqual(bot.getImageInfo("link"), { fileId: "link" })
+  assert.equal(await bot.resolveImageUrl("link", { groupOpenId: "group" }), "link")
 })
 
 await test("logout returns and waits for stop without requiring a close event", async () => {

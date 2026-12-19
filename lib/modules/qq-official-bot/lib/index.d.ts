@@ -1324,6 +1324,24 @@ export class Session<T extends ReceiverMode, M extends ApplicationPlatform = nev
         seq?: number;
     }): void;
 }
+/** QQNT 图片的可选元数据。保留图片业务编号，避免与机器人 appid 混用。 */
+export interface QQImageInfo {
+    fileId: string;
+    mediaAppId: number;
+    spec: number;
+    /** 20 字节的文件摘要，按十六进制表示，仅作同图检索线索。 */
+    sha1?: string;
+    /** 文件字节数。 */
+    size?: number;
+    /** fileid 中的时间提示，单位毫秒。 */
+    createdAt?: number;
+    /** 文件时间窗口提示，单位秒。不能用于判断下载凭证何时过期。 */
+    fileTtl?: number;
+}
+/** 仅读取图片 fileid 使用的顶层 protobuf 字段，不递归解释其他二进制内容。 */
+export function parseImageFileId(fileId: string): QQImageInfo | undefined;
+/** 解析 QQNT 下载地址。非 QQNT 图片仍由调用方按原地址展示。 */
+export function parseImageUrl(url: string): QQImageInfo | undefined;
 export enum MusicPlatform {
     qq = "qq",
     netease = "163"
@@ -1345,6 +1363,8 @@ export interface ForwardMessageAttachment {
     height?: number;
     size_text?: string;
     url?: string;
+    /** 转发图片地址中的元数据，仅供展示或查找同图。 */
+    imageInfo?: QQImageInfo;
     /** 官方提供的 WAV 音频副本，仅接收有效；原文件仍使用 url。 */
     voice_wav_url?: string;
     animated?: boolean;
@@ -1410,6 +1430,11 @@ export interface MessageElemMap {
          */
         file: string | Buffer;
         url?: string;
+        /** 图片附件中已给出的尺寸，仅接收有效。 */
+        width?: number;
+        height?: number;
+        /** 从收到的 QQNT 图片附件地址解析，仅接收有效。 */
+        imageInfo?: QQImageInfo;
         /** 仅接收有效 */
         name?: string;
         /** 附件说明，接收消息时有效 */
@@ -1720,6 +1745,24 @@ export class MaterialService {
     listImages(cursor?: string, options?: MaterialRequestOptions): Promise<MaterialImageListResult>;
     /** 删除后引用立即失效，已发送消息中的图片副本不受影响。 */
     deleteImage(imageId: string, options?: MaterialRequestOptions): Promise<void>;
+}
+/**
+ * 单个机器人收到的同文件下载地址。仅显式记录可信来源，按会话隔离；
+ * 不发起请求、不改写 URL、不将一张图片的凭证移给另一张图片。
+ */
+export class ImageService {
+    #private;
+    parseUrl(url: string): QQImageInfo | undefined;
+    parseFileId(fileId: string): QQImageInfo | undefined;
+    /** scope 建议使用带类型的原始会话 ID。传入消息 ID 后可用 forget 撤销该次记录。 */
+    observe(url: string, scope: string, sourceId?: string): QQImageInfo | undefined;
+    /** 返回最后一次记录的同文件地址。没有记录时保留调用方的地址。 */
+    resolveUrl(url: string, scope: string): string;
+    /** 按最近记录优先列出不同于原地址的候选，未验证网络可用性。 */
+    alternatives(url: string, scope: string): string[];
+    /** 原消息撤回或删除时移除该消息提供的所有地址。 */
+    forget(scope: string, sourceId: string): void;
+    clear(scope?: string): void;
 }
 /**
  * 用户服务类 - 负责用户基本信息相关 API
@@ -3023,6 +3066,7 @@ export class Bot<T extends ReceiverMode = ReceiverMode, M extends ApplicationPla
     readonly botService: BotService;
     readonly groupService: GroupService;
     readonly materialService: MaterialService;
+    readonly imageService: ImageService;
     readonly userService: UserService;
     constructor(config: Bot.Config<T, M>);
     get middleware(): Middleware<M>;
