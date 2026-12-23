@@ -57,6 +57,7 @@ const {
   setMessageStoreRoot,
 } = await import("../lib/messageStore.js")
 const { makeMessage } = await import("../lib/messageBuilder.js")
+const { installMessageSender } = await import("../lib/messageSender.js")
 
 const messageStoreRoot = await fs.mkdtemp(path.join(os.tmpdir(), "qqbot-message-store-"))
 setMessageStoreRoot(messageStoreRoot)
@@ -332,6 +333,30 @@ const storedBinary = JSON.parse(binaryLine)
 assert.deepEqual(storedBinary.message[0].file, { type: "Buffer", byteLength: 1024 })
 assert.deepEqual(storedBinary.raw_request[0].data.file, { type: "Buffer", byteLength: 1024 })
 assert.equal(binaryLine.length < 2000, true)
+
+// 使用内置 SDK 的真实撤回方法，只模拟 HTTP 请求。
+const sender = { sep: ":" }
+installMessageSender(sender)
+const deletes = []
+const recallSdk = Object.create(sdk.Bot.prototype)
+recallSdk.request = {
+  async delete (url) {
+    deletes.push(url)
+    if (deletes.length === 1) throw new Error("request failed")
+    return { status: 200 }
+  },
+}
+const friend = { self_id: "10000", user_id: "10000:FRIEND_OPENID", bot: { ...bot, sdk: recallSdk } }
+const privateScope = { userOpenId: "FRIEND_OPENID" }
+assert.deepEqual(await sender.recallFriendMsg(friend, ["binary-video", "private-contact-message"]), [false, true])
+assert.deepEqual(deletes, [
+  "/v2/users/FRIEND_OPENID/messages/binary-video",
+  "/v2/users/FRIEND_OPENID/messages/private-contact-message",
+])
+assert.ok(await getRecordByMsgId(bot, "binary-video", privateScope))
+assert.equal(await getRecordByMsgId(bot, "private-contact-message", privateScope), null)
+assert.deepEqual(await sender.recallFriendMsg(friend, "binary-video"), [true])
+assert.equal(await getRecordByMsgId(bot, "binary-video", privateScope), null)
 
 await saveMsgRecord(bot, {
   direction: "incoming",
