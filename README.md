@@ -188,6 +188,7 @@ token:
 第 5 段启用后主要处理：
 
 - `GROUP_AT_MESSAGE_CREATE`
+- `GROUP_MESSAGE_CREATE`
 - `C2C_MESSAGE_CREATE`
 
 第 6 段说明：
@@ -275,6 +276,19 @@ QQ 官方当前不提供单个群成员详情查询接口，插件直接使用�
 好友私聊消息的 `sender.nickname` 同样取自该条事件的 `author.username`。
 
 插件内置经过验证的维护版 `qq-official-bot` SDK 运行快照，不再从远程仓库安装 SDK 本体。
+
+### 群聊和好友戳一戳
+
+群聊和好友私聊中，QQ 官方的 `message_type: 104` 表示戳一戳。插件读取 SDK 保留的
+`raw_message_type`，即使缺少 `nudge` 也会派发一次戳一戳通知。其他类型不会因提示文字或
+`nudge` 字段触发戳一戳。
+
+- 群聊触发 `notice.group.poke`，保留群号映射、群名片 `e.sender.card` 和群内回复 `e.reply()`。
+- 好友私聊触发 `notice.friend.poke`，可用 `e.reply()` 或 `e.streamReply()` 回复。
+- `e.operator_id` 和 `e.user_id` 是发起人的已绑定 QQ 号，未绑定时使用 OpenID。
+- 好友私聊中，`e.target_id` 为 `e.self_id`。群聊中通过 `nudge.to.is_you` 判断目标是否为当前机器人。
+  群内其他目标使用已绑定的 QQ 号或原始 OpenID。缺少目标信息时默认戳当前机器人。
+  原始类型见 `e.raw.raw_message_type`，双方原始信息见 `e.raw.nudge`。
 
 ### 踢出群成员
 
