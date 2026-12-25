@@ -2085,6 +2085,13 @@ import type { ApplicationPlatform } from "receivers/middleware";
 export class Message {
     readonly bot: Bot<ReceiverMode, ApplicationPlatform>;
     message_type: Message.Type;
+    /** 网关原始数字 message_type，例如 104 表示戳一戳。 */
+    readonly raw_message_type?: number;
+    readonly nudge?: {
+        action?: string;
+        from?: Message.NudgeUser;
+        to?: Message.NudgeUser;
+    };
     sub_type: Message.SubType;
     get self_id(): string;
     guild_id?: string;
@@ -2113,6 +2120,16 @@ export class Message {
     };
 }
 export namespace Message {
+    interface NudgeUser {
+        id?: string;
+        user_openid?: string;
+        member_openid?: string;
+        union_openid?: string;
+        username?: string;
+        member_nickname?: string;
+        bot?: boolean;
+        is_you?: boolean;
+    }
     interface Sender {
         user_id: string;
         user_name: string;
