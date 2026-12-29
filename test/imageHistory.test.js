@@ -54,6 +54,34 @@ const old = url(1, "old")
 const replacement = url(1, "second")
 const copy = url(2, "new")
 
+test("SDK live key is applied to different files without changing stored messages", async () => {
+  const group = "rotation"
+  const scope = { groupOpenId: group }
+  const sdk = new SdkBot({ appid: "sdk-test", mode: "websocket", intents: [] })
+  sdk.logger = { debug () {}, info () {}, warn () {} }
+  const active = { ...makeBot("90210"), sdk }
+  await save(group, "target", 100, [image(old)], {}, active)
+  const src = url(99, "live", { digest: 9 })
+  sdk.processPayload("event", "message.group", {
+    id: "current", group_id: group, author: { id: "sender" }, content: "",
+    timestamp: "2026-01-01T00:00:00+08:00", attachments: [{ content_type: "image/jpeg", url: src }],
+  })
+  await save(group, "current", 200, [image(src)], {}, active)
+  const expected = url(1, "live")
+  assert.equal(await resolveImageUrl(active, old, scope), expected)
+  assert.equal(await resolveImageUrl(active, old, { groupOpenId: "other" }), expected)
+  assert.equal(await resolveImageUrl(active, old, { userOpenId: "other" }), old)
+  await save("other", "another", 300, [image(old)], {}, active)
+  assert.equal((await getRecordByMsgId(active, "another")).message[0].url, expected)
+  const result = await getRecordByMsgId(active, "target", scope)
+  assert.equal(result.message[0].url, expected)
+  assert.equal(result.message[0].file, expected)
+  assert.equal(result.raw.message[0].url, old)
+  assert.equal(await markMsgRecordRecalled(active, "current", scope), true)
+  assert.equal(await resolveImageUrl(active, old, { groupOpenId: "other" }), old)
+  assert.equal(await resolveImageUrl(active, old, scope), old)
+})
+
 test("SDK ordinary and forwarded attachments retain metadata and file aliases", async () => {
   const parser = Object.create(SdkBot.prototype)
   parser.removeAt = () => {}
@@ -148,6 +176,63 @@ test("account, OpenID, scene, mediaAppId, size, digest and spec boundaries", asy
   assert.equal(await resolveImageUrl(bot, "https://example.org/test", scope), "https://example.org/test")
 })
 
+test("a quoted attachment wins over historical URLs without changing the original message", async () => {
+  const group = "quoted-images"
+  const scope = { groupOpenId: group }
+  const secondOld = url(3, "old2", { digest: 4 })
+  const secondFresh = url(4, "fresh2", { digest: 4 })
+  const fresh = url(1, "fresh")
+  const unrelated = url(5, "other", { digest: 5 })
+  const original = [
+    { type: "text", text: "标题" }, { ...image(old), name: "a.jpg" }, image(secondOld), image(unrelated),
+  ]
+  await save(group, "images", 100, original)
+  await save(group, "previous", 200, [image(replacement)])
+  const attachment = url => ({ content_type: "image/jpeg", url })
+  await makeMessage(adapter, bot.uin, {
+    id: "quote-many", post_type: "message", message_type: "group", sub_type: "normal",
+    group_id: group, sender: { user_id: "sender" }, message: [], timestamp: 300,
+    message_scene: { ext: ["ref_msg_idx=idx-images"] },
+    msg_elements: [
+      { msg_idx: "other", attachments: [attachment(url(5, "wrong", { digest: 5 }))] },
+      { msg_idx: "idx-images", attachments: [
+        attachment(secondFresh), attachment(copy), attachment(fresh),
+        attachment(url(5, "wrongSpec", { spec: 1, digest: 5 })),
+        attachment(url(5, "wrongApp", { app: 1406, digest: 5 })),
+        attachment(url(5, "wrongSize", { size: 45, digest: 5 })),
+      ] },
+    ],
+  })
+  const live = emitted
+  assert.equal(live.source.seq, "images")
+  const reply = await live.getReply()
+  assert.equal(reply.message_id, "images")
+  assert.equal(reply.time, 100)
+  assert.equal(reply.message[0].text, "标题")
+  assert.equal(reply.message[1].name, "a.jpg")
+  assert.deepEqual(reply.message.slice(1).map(i => i.url), [fresh, secondFresh, unrelated])
+  assert.deepEqual(reply.message.slice(1).map(i => i.file), [fresh, secondFresh, unrelated])
+  assert.deepEqual(reply.message[2].imageInfo, parseImageUrl(secondFresh))
+  assert.equal(reply.raw.message[1].url, old)
+  assert.equal((await getRecordByMsgId(bot, "images", scope)).message[1].url, replacement)
+  assert.equal(await resolveImageUrl(bot, old, scope), replacement)
+  await markMsgRecordRecalled(bot, "images", scope)
+  assert.equal(await live.getReply(), null)
+})
+
+test("reply lookup keeps historical fallback for images without matching attachments", async () => {
+  const group = "no-matching-image"
+  await save(group, "original", 100, [image(old)])
+  await save(group, "repost", 200, [image(replacement)])
+  await makeMessage(adapter, bot.uin, {
+    id: "quote-wrong", post_type: "message", message_type: "group", sub_type: "normal",
+    group_id: group, sender: { user_id: "sender" }, message: [], timestamp: 300,
+    message_scene: { ext: ["ref_msg_idx=idx-original"] },
+    msg_elements: [{ msg_idx: "unrelated", attachments: [{ content_type: "image/jpeg", url: copy }] }],
+  })
+  assert.equal((await emitted.getReply()).message[0].url, replacement)
+})
+
 test("nested forward attachments and quote previews can look up replacements without providing them", async () => {
   const scope = { groupOpenId: "nested" }
   const node = item => ({ type: "node", data: [{ message: [item] }] })
@@ -164,7 +249,8 @@ test("nested forward attachments and quote previews can look up replacements wit
     msg_elements: [{ msg_idx: "missing", attachments: [{ content_type: "image/jpeg", url: old }] }],
   })
   const reply = await emitted.getReply()
-  assert.equal(reply.message[0].url, copy)
-  assert.deepEqual(reply.message[0].imageInfo, parseImageUrl(copy))
+  assert.equal(reply.message[0].url, old)
+  assert.equal(reply.message[0].file, old)
+  assert.deepEqual(reply.message[0].imageInfo, parseImageUrl(old))
   assert.equal((await resolveMessageImages(bot, [image(old)], scope, 300))[0].url, old)
 })
